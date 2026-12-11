@@ -51,7 +51,7 @@
     })
     .then(function (company) {
       if (!company) return;
-      return supabase.from('items').select('item_name, sale_price, stock_quantity').eq('company_id', companyId).eq('is_active', true).order('item_name')
+      return supabase.from('items').select('item_name, sale_price, stock_quantity, image_url').eq('company_id', companyId).eq('is_active', true).eq('show_in_store', true).order('item_name')
         .then(function (res) {
           if (res.error) {
             renderNotice('Could not load items', res.error.message);
@@ -64,24 +64,24 @@
       renderNotice('Something went wrong', String(err && err.message || err));
     });
 
-  function cardHtml(it, phoneDigits) {
+  function cardHtml(it, i, phoneDigits) {
     var price = Number(it.sale_price) || 0;
     var outOfStock = it.stock_quantity != null && Number(it.stock_quantity) <= 0;
-    var orderBtn = '';
+    var addArea = '';
     if (phoneDigits) {
-      if (outOfStock) {
-        orderBtn = '<span class="btn off">Out of stock</span>';
-      } else {
-        var msg = 'Hi, I would like to order: ' + it.item_name + ' (Rs ' + price + ')';
-        orderBtn = '<a class="btn" target="_blank" rel="noopener" href="https://wa.me/' + phoneDigits + '?text=' + encodeURIComponent(msg) + '">' + ICON_WA + 'Order on WhatsApp</a>';
-      }
+      addArea = outOfStock
+        ? '<span class="btn off">Out of stock</span>'
+        : '<div class="qty"><button type="button" class="qbtn" data-i="' + i + '" data-d="-1">-</button><span class="qn" id="qn' + i + '">0</span><button type="button" class="qbtn" data-i="' + i + '" data-d="1">+</button></div>';
     }
     var stockBadge = outOfStock ? '<div class="stock out">Out of stock</div>' : '';
+    var thumb = it.image_url
+      ? '<img class="thumb" src="' + esc(it.image_url) + '" alt="" loading="lazy">'
+      : '<div class="thumb">' + initials(it.item_name) + '</div>';
     return '<div class="card" data-name="' + esc(it.item_name).toLowerCase() + '">' +
-      '<div class="thumb">' + initials(it.item_name) + '</div>' +
+      thumb +
       '<div class="name">' + esc(it.item_name) + '</div>' +
       '<div class="price">Rs ' + price + '</div>' +
-      stockBadge + orderBtn + '</div>';
+      stockBadge + addArea + '</div>';
   }
 
   function renderCatalog(company, items) {
@@ -94,12 +94,15 @@
       return;
     }
 
-    var cards = items.map(function (it) { return cardHtml(it, phoneDigits); }).join('');
+    var cards = items.map(function (it, i) { return cardHtml(it, i, phoneDigits); }).join('');
     var searchBar = items.length > 6
       ? '<div class="searchWrap"><div class="searchBar">' + ICON_SEARCH + '<input id="q" type="search" placeholder="Search items"></div></div>'
       : '';
+    var cartBar = phoneDigits
+      ? '<div class="cartbar" id="cartbar"><div class="cartinfo"><b id="cartCount">0</b><span>items · <span id="cartTotal">Rs 0</span></span></div><button type="button" class="btn" id="cartSend">' + ICON_WA + 'Send order on WhatsApp</button></div>'
+      : '';
 
-    app.innerHTML = head + searchBar + '<main><div class="grid" id="grid">' + cards + '</div><div class="empty" id="noMatch" style="display:none">No items match your search.</div></main><footer></footer>';
+    app.innerHTML = head + searchBar + '<main><div class="grid" id="grid">' + cards + '</div><div class="empty" id="noMatch" style="display:none">No items match your search.</div></main>' + cartBar + '<footer></footer>';
 
     var q = document.getElementById('q');
     if (q) {
@@ -114,5 +117,48 @@
         document.getElementById('noMatch').style.display = any ? 'none' : '';
       };
     }
+
+    if (!phoneDigits) return;
+
+    // Cart: qty per item index, kept only for this page view - nothing is sent until the
+    // customer themselves taps "Send order on WhatsApp", same as the single-item link before.
+    var cart = {};
+    var cartbar = document.getElementById('cartbar');
+
+    function updateCartBar() {
+      var count = 0, total = 0;
+      Object.keys(cart).forEach(function (i) {
+        var qty = cart[i];
+        if (qty > 0) { count += qty; total += qty * (Number(items[i].sale_price) || 0); }
+      });
+      document.getElementById('cartCount').textContent = count;
+      document.getElementById('cartTotal').textContent = 'Rs ' + total;
+      cartbar.classList.toggle('show', count > 0);
+      document.body.classList.toggle('hasCart', count > 0);
+    }
+
+    Array.prototype.forEach.call(document.querySelectorAll('.qbtn'), function (b) {
+      b.onclick = function () {
+        var i = b.getAttribute('data-i');
+        var qty = Math.max(0, (cart[i] || 0) + Number(b.getAttribute('data-d')));
+        cart[i] = qty;
+        document.getElementById('qn' + i).textContent = qty;
+        updateCartBar();
+      };
+    });
+
+    document.getElementById('cartSend').onclick = function () {
+      var lines = [], total = 0;
+      Object.keys(cart).forEach(function (i) {
+        var qty = cart[i];
+        if (qty <= 0) return;
+        var it = items[i], price = Number(it.sale_price) || 0, sub = qty * price;
+        total += sub;
+        lines.push('- ' + it.item_name + ' x' + qty + ' (Rs ' + sub + ')');
+      });
+      if (!lines.length) return;
+      var msg = 'Hi, I would like to order:\n' + lines.join('\n') + '\nTotal: Rs ' + total;
+      window.open('https://wa.me/' + phoneDigits + '?text=' + encodeURIComponent(msg), '_blank', 'noopener');
+    };
   }
 })();
