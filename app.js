@@ -20,9 +20,19 @@
     return String(s || '').replace(/[^0-9]/g, '');
   };
 
+  var initials = function initials(name) {
+    var w = String(name || '').trim().split(/\s+/);
+    return esc(((w[0] || '?')[0] || '?') + (w[1] ? w[1][0] : '')).toUpperCase();
+  };
+
+  var ICON_WA = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M17.5 14.4c-.3-.1-1.6-.8-1.8-.9-.2-.1-.4-.1-.6.1-.2.3-.7.9-.8 1-.1.2-.3.2-.6.1-.3-.1-1.2-.4-2.3-1.4-.9-.8-1.4-1.7-1.6-2-.2-.3 0-.5.1-.6l.4-.5c.1-.2.2-.3.2-.5.1-.2 0-.4 0-.5-.1-.1-.6-1.4-.8-1.9-.2-.5-.4-.4-.6-.4h-.5c-.2 0-.5.1-.7.3-.2.3-.9.9-.9 2.2s1 2.5 1.1 2.7c.1.2 2 3 4.7 4.2.7.3 1.2.5 1.6.6.7.2 1.3.2 1.7.1.6-.1 1.6-.7 1.9-1.3.2-.6.2-1.1.2-1.2-.1-.1-.3-.2-.5-.3z"/><path d="M12 2a10 10 0 00-8.6 15.1L2 22l5-1.3A10 10 0 1012 2zm0 18.2a8.2 8.2 0 01-4.2-1.1l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1120.2 12 8.2 8.2 0 0112 20.2z"/></svg>';
+  var ICON_SEARCH = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>';
+
   var renderNotice = function renderNotice(title, body) {
     app.innerHTML = '<div class="notice"><b>' + esc(title) + '</b>' + esc(body) + '</div>';
   };
+
+  app.innerHTML = '<div class="skeleton">Loading catalog...</div>';
 
   var params = new URLSearchParams(location.search);
   var companyId = params.get('c');
@@ -54,26 +64,55 @@
       renderNotice('Something went wrong', String(err && err.message || err));
     });
 
+  function cardHtml(it, phoneDigits) {
+    var price = Number(it.sale_price) || 0;
+    var outOfStock = it.stock_quantity != null && Number(it.stock_quantity) <= 0;
+    var orderBtn = '';
+    if (phoneDigits) {
+      if (outOfStock) {
+        orderBtn = '<span class="btn off">Out of stock</span>';
+      } else {
+        var msg = 'Hi, I would like to order: ' + it.item_name + ' (Rs ' + price + ')';
+        orderBtn = '<a class="btn" target="_blank" rel="noopener" href="https://wa.me/' + phoneDigits + '?text=' + encodeURIComponent(msg) + '">' + ICON_WA + 'Order on WhatsApp</a>';
+      }
+    }
+    var stockBadge = outOfStock ? '<div class="stock out">Out of stock</div>' : '';
+    return '<div class="card" data-name="' + esc(it.item_name).toLowerCase() + '">' +
+      '<div class="thumb">' + initials(it.item_name) + '</div>' +
+      '<div class="name">' + esc(it.item_name) + '</div>' +
+      '<div class="price">Rs ' + price + '</div>' +
+      stockBadge + orderBtn + '</div>';
+  }
+
   function renderCatalog(company, items) {
     var phoneDigits = digitsOnly(company.phone);
-    var head = '<header><h1>' + esc(company.name) + '</h1><p>Browse items and order on WhatsApp</p></header>';
+    var head = '<header><div class="hd"><div class="logo">' + initials(company.name) + '</div><div style="flex:1"><h1>' + esc(company.name) + '</h1><p>Browse items and order on WhatsApp</p></div>' +
+      (items.length ? '<div class="count">' + items.length + (items.length === 1 ? ' item' : ' items') + '</div>' : '') + '</div></header>';
 
     if (!items.length) {
-      app.innerHTML = head + '<main><div class="empty">No items listed yet.</div></main>';
+      app.innerHTML = head + '<main><div class="empty">No items listed yet.</div></main><footer></footer>';
       return;
     }
 
-    var cards = items.map(function (it) {
-      var price = Number(it.sale_price) || 0;
-      var orderLink = '';
-      if (phoneDigits) {
-        var msg = 'Hi, I would like to order: ' + it.item_name + ' (Rs ' + price + ')';
-        orderLink = '<a class="btn" target="_blank" rel="noopener" href="https://wa.me/' + phoneDigits + '?text=' + encodeURIComponent(msg) + '">Order on WhatsApp</a>';
-      }
-      var stockNote = it.stock_quantity != null && Number(it.stock_quantity) <= 0 ? '<div class="stock">Out of stock</div>' : '';
-      return '<div class="card"><div class="name">' + esc(it.item_name) + '</div><div class="price">Rs ' + price + '</div>' + stockNote + orderLink + '</div>';
-    }).join('');
+    var cards = items.map(function (it) { return cardHtml(it, phoneDigits); }).join('');
+    var searchBar = items.length > 6
+      ? '<div class="searchWrap"><div class="searchBar">' + ICON_SEARCH + '<input id="q" type="search" placeholder="Search items"></div></div>'
+      : '';
 
-    app.innerHTML = head + '<main><div class="grid">' + cards + '</div></main>';
+    app.innerHTML = head + searchBar + '<main><div class="grid" id="grid">' + cards + '</div><div class="empty" id="noMatch" style="display:none">No items match your search.</div></main><footer></footer>';
+
+    var q = document.getElementById('q');
+    if (q) {
+      q.oninput = function () {
+        var t = q.value.trim().toLowerCase();
+        var any = false;
+        Array.prototype.forEach.call(document.querySelectorAll('#grid .card'), function (c) {
+          var hit = !t || c.getAttribute('data-name').indexOf(t) >= 0;
+          c.style.display = hit ? '' : 'none';
+          if (hit) any = true;
+        });
+        document.getElementById('noMatch').style.display = any ? 'none' : '';
+      };
+    }
   }
 })();
